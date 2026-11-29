@@ -139,28 +139,35 @@ jobs:
         if: inputs.deploy_to_github_packages
         run: |
           set -euo pipefail
-          # GitHub returns 409 when a version was only partly uploaded, and again
-          # when several files of a new version arrive together. Drop this version
-          # first, then retry those 409s. A missing package list is not a failure.
-          delete_release_version() {
-            local name="$1"
-            local ids
-            ids=$(gh api --paginate "/repos/${GITHUB_REPOSITORY}/packages/maven/${name}/versions" --jq '.[] | select(.name=="'"${RELEASE_VERSION}"'") | .id' 2>/dev/null || true)
-            for id in $ids; do
-              echo "Deleting ${name} version ${RELEASE_VERSION} (${id})"
-              gh api --method DELETE "/repos/${GITHUB_REPOSITORY}/packages/maven/${name}/versions/${id}" || true
-            done
+          # package and deploy in one Maven process. These modules use bundle
+          # packaging, and a later deploy invocation does not see the attached jar.
+          # A 409 on the parent means that pom is already published.
+          repo="github-packages::default::https://maven.pkg.github.com/${{ github.repository }}"
+          deploy() {
+            local extra="$1"
+            local allow_existing="$2"
+            local log
+            log=$(mktemp)
+            set +e
+            mvn -B -ntp -Prelease $extra package org.apache.maven.plugins:maven-deploy-plugin:3.1.2:deploy -DskipTests \
+              -DaltDeploymentRepository="${repo}" \
+              -DretryFailedDeploymentCount=10 | tee "$log"
+            local status=${PIPESTATUS[0]}
+            set -e
+            if [ "$status" -eq 0 ]; then
+              rm -f "$log"
+              return 0
+            fi
+            if [ "$allow_existing" = "yes" ] && grep -q "HTTP Status: 409" "$log"; then
+              echo "Artifact already published; continuing"
+              rm -f "$log"
+              return 0
+            fi
+            rm -f "$log"
+            return "$status"
           }
-          names=$(gh api --paginate "/repos/${GITHUB_REPOSITORY}/packages?package_type=maven" --jq '.[].name' 2>/dev/null | grep -E '^[A-Za-z0-9._-]+$' || true)
-          for name in $names; do
-            delete_release_version "$name"
-          done
-          for name in org.glassfish.jakarta.json org.glassfish.json jakarta.json.jakarta.json-api org.glassfish.jsonp-jaxrs; do
-            delete_release_version "$name"
-          done
-          mvn -B -ntp -Prelease org.apache.maven.plugins:maven-deploy-plugin:3.1.2:deploy -DskipTests \
-            -DaltDeploymentRepository="github-packages::default::https://maven.pkg.github.com/${{ github.repository }}" \
-            -DretryFailedDeploymentCount=10
+          deploy "-N" yes
+          deploy "-pl api,impl,jaxrs" no
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
