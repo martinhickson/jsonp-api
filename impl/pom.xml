@@ -21,16 +21,16 @@
     <modelVersion>4.0.0</modelVersion>
 
     <parent>
-        <groupId>org.glassfish</groupId>
+        <groupId>io.github.martinhickson</groupId>
         <artifactId>json</artifactId>
-        <version>1.1.6</version>
+        <version>1.1.6.4-bravura-4</version>
         <relativePath>../pom.xml</relativePath>
     </parent>
 
-    <groupId>org.glassfish</groupId>
+    <groupId>io.github.martinhickson</groupId>
     <artifactId>jakarta.json</artifactId>
     <packaging>bundle</packaging>
-    <version>1.1.6</version>
+    <version>1.1.6.4-bravura-4</version>
     <name>JSON-P Default Provider</name>
     <description>Default provider for Jakarta JSON Processing</description>
     <url>https://github.com/eclipse-ee4j/jsonp</url>
@@ -202,7 +202,7 @@
     </build>
     <dependencies>
         <dependency>
-            <groupId>jakarta.json</groupId>
+            <groupId>io.github.martinhickson</groupId>
             <artifactId>jakarta.json-api</artifactId>
             <optional>true</optional>
         </dependency>
