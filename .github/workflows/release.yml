@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       release_version:
-        description: 'Release version (e.g., 1.1.6.2-bravura-2)'
+        description: 'Release version (e.g., 1.1.6.3-bravura-3)'
         required: true
-        default: '1.1.6.2-bravura-2'
+        default: '1.1.6.3-bravura-3'
         type: string
       source_branch:
         description: 'Branch to release from'
@@ -15,6 +15,11 @@ on:
         type: string
       deploy_to_github_packages:
         description: 'Publish to GitHub Packages'
+        required: false
+        default: true
+        type: boolean
+      publish_under_fork_group_id:
+        description: 'Publish under io.github.martinhickson instead of the upstream groupIds'
         required: false
         default: true
         type: boolean
@@ -81,6 +86,35 @@ jobs:
             exit 1
           fi
 
+      - name: Publish under the fork groupId
+        env:
+          PUBLISH_UNDER_FORK_GROUP_ID: ${{ inputs.publish_under_fork_group_id }}
+        run: |
+          set -euo pipefail
+          if [ "${PUBLISH_UNDER_FORK_GROUP_ID}" != "true" ]; then
+            echo "Keeping the upstream groupIds"
+            echo "PUBLISHED_GROUP_ID=org.glassfish" >> "${GITHUB_ENV}"
+            exit 0
+          fi
+          # Forks publish under the owner's groupId so they do not replace
+          # org.glassfish or jakarta.json on GitHub Packages. The unpack of
+          # jakarta.json:jakarta.json-api:1.1.6 sources stays on the upstream coordinate.
+          export FORK_GROUP_ID=io.github.martinhickson
+          perl -i -0pe '
+            my $group = $ENV{FORK_GROUP_ID};
+            s{<groupId>org\.glassfish</groupId>(\s*<artifactId>(?:json|jakarta\.json|jsonp-jaxrs)</artifactId>)}{<groupId>$group</groupId>$1}g;
+            s{<groupId>jakarta\.json</groupId>(\s*<artifactId>jakarta\.json-api</artifactId>)(?!(?:\s*<!--.*?-->)?\s*<version>1\.1\.6</version>)}{<groupId>$group</groupId>$1}sg;
+          ' pom.xml api/pom.xml impl/pom.xml jaxrs/pom.xml
+          if grep -q "<groupId>org.glassfish</groupId>" api/pom.xml impl/pom.xml jaxrs/pom.xml; then
+            echo "::error::A release module still uses the upstream groupId"
+            exit 1
+          fi
+          if ! grep -q "<groupId>jakarta.json</groupId>" impl/pom.xml; then
+            echo "::error::The upstream API sources pin was rewritten"
+            exit 1
+          fi
+          echo "PUBLISHED_GROUP_ID=${FORK_GROUP_ID}" >> "${GITHUB_ENV}"
+
       - name: Build the release modules
         run: |
           mvn -B -ntp -Prelease package -DskipTests
@@ -95,7 +129,7 @@ jobs:
           if git diff --staged --quiet; then
             echo "No changes to commit"
           else
-            git commit -m "Release version ${RELEASE_VERSION}"
+            git commit -m "Release version ${RELEASE_VERSION} as ${PUBLISHED_GROUP_ID}"
             if [ "${PUSH_RELEASE_BRANCH}" = "true" ]; then
               git push -u origin "${BRANCH_NAME}"
             else
@@ -182,7 +216,7 @@ jobs:
             echo "Coordinates:"
             echo '```xml'
             echo "<dependency>"
-            echo "  <groupId>org.glassfish</groupId>"
+            echo "  <groupId>${PUBLISHED_GROUP_ID}</groupId>"
             echo "  <artifactId>jakarta.json</artifactId>"
             echo "  <version>${RELEASE_VERSION}</version>"
             echo "</dependency>"
