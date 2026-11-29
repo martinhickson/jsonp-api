@@ -1,0 +1,191 @@
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_version:
+        description: 'Release version (e.g., 1.1.6.1-bravura-1)'
+        required: true
+        default: '1.1.6.1-bravura-1'
+        type: string
+      source_branch:
+        description: 'Branch to release from'
+        required: true
+        default: 'maintenance'
+        type: string
+      deploy_to_github_packages:
+        description: 'Publish to GitHub Packages'
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: write
+  packages: write
+
+jobs:
+  release:
+    name: Release
+    runs-on: ubuntu-24.04
+    env:
+      RELEASE_VERSION: ${{ inputs.release_version }}
+      SOURCE_BRANCH: ${{ inputs.source_branch }}
+      BRANCH_NAME: v${{ inputs.release_version }}
+      TAG_NAME: v${{ inputs.release_version }}-release
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.source_branch }}
+          fetch-depth: 0
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Configure Git
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+
+      - name: Create release branch
+        run: |
+          git fetch origin --tags
+          git checkout "${SOURCE_BRANCH}"
+          git pull origin "${SOURCE_BRANCH}"
+          git checkout -B "${BRANCH_NAME}"
+          if git ls-remote --heads origin "${BRANCH_NAME}" | grep -q .; then
+            echo "Release branch origin/${BRANCH_NAME} already exists; will not push it"
+            echo "PUSH_RELEASE_BRANCH=false" >> "${GITHUB_ENV}"
+          else
+            echo "Created branch: ${BRANCH_NAME}"
+            echo "PUSH_RELEASE_BRANCH=true" >> "${GITHUB_ENV}"
+          fi
+          if git ls-remote --tags origin "refs/tags/${TAG_NAME}" | grep -q .; then
+            echo "Tag ${TAG_NAME} already exists; will not recreate it"
+            echo "PUSH_RELEASE_TAG=false" >> "${GITHUB_ENV}"
+          else
+            echo "PUSH_RELEASE_TAG=true" >> "${GITHUB_ENV}"
+          fi
+
+      - name: Set up JDK 8
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "8"
+
+      - name: Set the release version
+        run: |
+          mvn -B -ntp versions:set -DnewVersion="${RELEASE_VERSION}" -DgenerateBackupPoms=false -DprocessAllModules=true
+          VERSION=$(mvn -B -ntp help:evaluate -Dexpression=project.version -q -DforceStdout)
+          if [ "$VERSION" != "${RELEASE_VERSION}" ]; then
+            echo "::error::Version mismatch. Expected ${RELEASE_VERSION}, got ${VERSION}"
+            exit 1
+          fi
+
+      - name: Build the release modules
+        run: |
+          mvn -B -ntp -Prelease package -DskipTests
+          test -f "impl/target/jakarta.json-${RELEASE_VERSION}.jar"
+          mkdir -p build
+          cp "impl/target/jakarta.json-${RELEASE_VERSION}.jar" "build/jakarta.json-${RELEASE_VERSION}.jar"
+          sha256sum "build/jakarta.json-${RELEASE_VERSION}.jar" > "build/jakarta.json-${RELEASE_VERSION}.jar.sha256"
+
+      - name: Commit and push version change
+        run: |
+          git add $(find . -name pom.xml -not -path '*/target/*')
+          if git diff --staged --quiet; then
+            echo "No changes to commit"
+          else
+            git commit -m "Release version ${RELEASE_VERSION}"
+            if [ "${PUSH_RELEASE_BRANCH}" = "true" ]; then
+              git push -u origin "${BRANCH_NAME}"
+            else
+              echo "Skipping push of ${BRANCH_NAME} because it already exists"
+            fi
+          fi
+
+      - name: Create and push tag
+        run: |
+          if [ "${PUSH_RELEASE_TAG}" != "true" ]; then
+            echo "Tag ${TAG_NAME} already exists"
+            exit 0
+          fi
+          git tag -a "${TAG_NAME}" -m "Release ${RELEASE_VERSION}"
+          git push origin "${TAG_NAME}"
+
+      - name: Configure Maven for GitHub Packages
+        if: inputs.deploy_to_github_packages
+        run: |
+          mkdir -p ~/.m2
+          cat > ~/.m2/settings.xml << 'EOF'
+          <settings xmlns="http://maven.apache.org/SETTINGS/1.0.0"
+                    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                    xsi:schemaLocation="http://maven.apache.org/SETTINGS/1.0.0
+                                        http://maven.apache.org/xsd/settings-1.0.0.xsd">
+            <servers>
+              <server>
+                <id>github-packages</id>
+                <username>MAVEN_GITHUB_ACTOR</username>
+                <password>MAVEN_GITHUB_TOKEN</password>
+              </server>
+            </servers>
+          </settings>
+          EOF
+          sed -i "s|MAVEN_GITHUB_ACTOR|${GITHUB_ACTOR}|g; s|MAVEN_GITHUB_TOKEN|${GITHUB_TOKEN}|g" ~/.m2/settings.xml
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_ACTOR: ${{ github.actor }}
+
+      - name: Publish to GitHub Packages
+        if: inputs.deploy_to_github_packages
+        run: |
+          mvn -B -ntp -Prelease deploy -DskipTests \
+            -DaltDeploymentRepository="github-packages::default::https://maven.pkg.github.com/${{ github.repository }}"
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Prepare GitHub release notes
+        run: |
+          {
+            echo "RELEASE_BODY<<EOF"
+            echo "Release ${RELEASE_VERSION} of the JSON-P 1.1 implementation."
+            echo ""
+            echo "Published to GitHub Packages. This workflow does not publish to Maven Central."
+            echo ""
+            echo "Coordinates:"
+            echo '```xml'
+            echo "<dependency>"
+            echo "  <groupId>org.glassfish</groupId>"
+            echo "  <artifactId>jakarta.json</artifactId>"
+            echo "  <version>${RELEASE_VERSION}</version>"
+            echo "</dependency>"
+            echo '```'
+            echo ""
+            echo "Repository: https://maven.pkg.github.com/${{ github.repository }}"
+            echo "- Release branch: ${BRANCH_NAME}"
+            echo "- Tag: ${TAG_NAME}"
+            echo "EOF"
+          } >> "${GITHUB_ENV}"
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-artifacts-${{ inputs.release_version }}
+          path: |
+            build/jakarta.json-${{ inputs.release_version }}.jar
+            build/jakarta.json-${{ inputs.release_version }}.jar.sha256
+          retention-days: 30
+          if-no-files-found: error
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: ${{ env.TAG_NAME }}
+          name: Release ${{ inputs.release_version }}
+          body: ${{ env.RELEASE_BODY }}
+          draft: false
+          prerelease: false
+          files: |
+            build/jakarta.json-${{ inputs.release_version }}.jar
+            build/jakarta.json-${{ inputs.release_version }}.jar.sha256
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
