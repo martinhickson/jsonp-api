@@ -30,10 +30,10 @@
         <maven>3.3.1</maven>
     </prerequisites>
 
-    <groupId>org.glassfish</groupId>
+    <groupId>io.github.martinhickson</groupId>
     <artifactId>json</artifactId>
     <packaging>pom</packaging>
-    <version>1.1.6</version>
+    <version>1.1.6.3-bravura-3</version>
     <name>Jakarta JSON Processing</name>
     <description>Jakarta JSON Processing defines a Java(R) based framework for parsing, generating, transforming, and querying JSON documents.</description>
     <url>https://github.com/eclipse-ee4j/jsonp</url>
@@ -315,23 +315,23 @@
                 <version>4.0.2</version>
             </dependency>
             <dependency>
-                <groupId>jakarta.json</groupId>
+                <groupId>io.github.martinhickson</groupId>
                 <artifactId>jakarta.json-api</artifactId>
                 <version>${project.version}</version>
             </dependency>
             <dependency>
-                <groupId>org.glassfish</groupId>
+                <groupId>io.github.martinhickson</groupId>
                 <artifactId>jakarta.json</artifactId>
                 <version>${project.version}</version>
             </dependency>
             <dependency>
-                <groupId>org.glassfish</groupId>
+                <groupId>io.github.martinhickson</groupId>
                 <artifactId>jakarta.json</artifactId>
                 <classifier>module</classifier>
                 <version>${project.version}</version>
             </dependency>
             <dependency>
-                <groupId>org.glassfish</groupId>
+                <groupId>io.github.martinhickson</groupId>
                 <artifactId>jsonp-jaxrs</artifactId>
                 <version>${project.version}</version>
             </dependency>
