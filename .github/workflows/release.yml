@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       release_version:
-        description: 'Release version (e.g., 1.1.6.3-bravura-3)'
+        description: 'Release version (e.g., 1.1.6.4-bravura-4)'
         required: true
-        default: '1.1.6.3-bravura-3'
+        default: '1.1.6.4-bravura-4'
         type: string
       source_branch:
         description: 'Branch to release from'
@@ -71,11 +71,11 @@ jobs:
             echo "PUSH_RELEASE_TAG=true" >> "${GITHUB_ENV}"
           fi
 
-      - name: Set up JDK 8
+      - name: Set up JDK 11
         uses: actions/setup-java@v6
         with:
           distribution: temurin
-          java-version: "8"
+          java-version: "11"
 
       - name: Set the release version
         run: |
@@ -100,11 +100,44 @@ jobs:
           # org.glassfish or jakarta.json on GitHub Packages. The unpack of
           # jakarta.json:jakarta.json-api:1.1.6 sources stays on the upstream coordinate.
           export FORK_GROUP_ID=io.github.martinhickson
-          perl -i -0pe '
-            my $group = $ENV{FORK_GROUP_ID};
-            s{<groupId>org\.glassfish</groupId>(\s*<artifactId>(?:json|jakarta\.json|jsonp-jaxrs)</artifactId>)}{<groupId>$group</groupId>$1}g;
-            s{<groupId>jakarta\.json</groupId>(\s*<artifactId>jakarta\.json-api</artifactId>)(?!(?:\s*<!--.*?-->)?\s*<version>1\.1\.6</version>)}{<groupId>$group</groupId>$1}sg;
-          ' pom.xml api/pom.xml impl/pom.xml jaxrs/pom.xml
+          rewrite_fork_group() {
+            local file="$1"
+            local tmp
+            tmp=$(mktemp)
+            mapfile -t lines < "$file"
+            local i line next window j art
+            for ((i = 0; i < ${#lines[@]}; i++)); do
+              line="${lines[$i]}"
+              next=""
+              if (( i + 1 < ${#lines[@]} )); then
+                next="${lines[$((i + 1))]}"
+              fi
+              if [[ "$line" == *"<groupId>org.glassfish</groupId>"* ]]; then
+                art="${next#*<artifactId>}"
+                art="${art%%</artifactId>*}"
+                case "$art" in
+                  json|jakarta.json|jsonp-jaxrs)
+                    line="${line//<groupId>org.glassfish<\/groupId>/<groupId>${FORK_GROUP_ID}<\/groupId>}"
+                    ;;
+                esac
+              fi
+              if [[ "$line" == *"<groupId>jakarta.json</groupId>"* && "$next" == *"<artifactId>jakarta.json-api</artifactId>"* ]]; then
+                window=""
+                for ((j = i + 1; j < i + 6 && j < ${#lines[@]}; j++)); do
+                  window+="${lines[$j]}"
+                done
+                if [[ "$window" != *"<classifier>sources</classifier>"* ]]; then
+                  line="${line//<groupId>jakarta.json<\/groupId>/<groupId>${FORK_GROUP_ID}<\/groupId>}"
+                fi
+              fi
+              printf '%s\n' "$line"
+            done > "$tmp"
+            mv "$tmp" "$file"
+          }
+          rewrite_fork_group pom.xml
+          rewrite_fork_group api/pom.xml
+          rewrite_fork_group impl/pom.xml
+          rewrite_fork_group jaxrs/pom.xml
           if grep -q "<groupId>org.glassfish</groupId>" api/pom.xml impl/pom.xml jaxrs/pom.xml; then
             echo "::error::A release module still uses the upstream groupId"
             exit 1
@@ -117,7 +150,9 @@ jobs:
 
       - name: Build the release modules
         run: |
-          mvn -B -ntp -Prelease package -DskipTests
+          # JDK 11 also activates jdk9-all. Turn that off so the release stays api, impl, and jaxrs.
+          # doclint=none: JDK 11 Javadoc rejects the upstream overview heading. The classes are unaffected.
+          mvn -B -ntp "-Prelease,!jdk9-all" package -DskipTests -Ddoclint=none
           test -f "impl/target/jakarta.json-${RELEASE_VERSION}.jar"
           mkdir -p build
           cp "impl/target/jakarta.json-${RELEASE_VERSION}.jar" "build/jakarta.json-${RELEASE_VERSION}.jar"
@@ -183,7 +218,7 @@ jobs:
             local log
             log=$(mktemp)
             set +e
-            mvn -B -ntp -Prelease $extra package org.apache.maven.plugins:maven-deploy-plugin:3.1.2:deploy -DskipTests \
+            mvn -B -ntp "-Prelease,!jdk9-all" $extra package org.apache.maven.plugins:maven-deploy-plugin:3.1.2:deploy -DskipTests -Ddoclint=none \
               -DaltDeploymentRepository="${repo}" \
               -DretryFailedDeploymentCount=10 | tee "$log"
             local status=${PIPESTATUS[0]}
