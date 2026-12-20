@@ -21,15 +21,15 @@
     <modelVersion>4.0.0</modelVersion>
 
     <parent>
-        <groupId>org.glassfish</groupId>
+        <groupId>io.github.martinhickson</groupId>
         <artifactId>json</artifactId>
-        <version>1.1.6</version>
+        <version>1.1.6.4-bravura-5</version>
         <relativePath>../pom.xml</relativePath>
     </parent>
 
     <artifactId>jsonp-jaxrs-1x</artifactId>
     <packaging>bundle</packaging>
-    <version>1.1.6</version>
+    <version>1.1.6.4-bravura-5</version>
     <name>Jakarta JSON Processing Media for JAX-RS 1.1</name>
     <description>JAX-RS 1.1 MessageBodyReader and MessageBodyWriter to support JsonObject/JsonArray/JsonStructure API of Jakarta JSON Processing</description>
     <url>https://github.com/martinhickson/jsonp-api</url>
@@ -75,7 +75,7 @@
             <scope>provided</scope>
         </dependency>
         <dependency>
-            <groupId>jakarta.json</groupId>
+            <groupId>io.github.martinhickson</groupId>
             <artifactId>jakarta.json-api</artifactId>
             <scope>provided</scope>
         </dependency>
