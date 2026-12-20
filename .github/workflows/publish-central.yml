@@ -193,15 +193,10 @@ jobs:
               sources="${GITHUB_WORKSPACE}/${module}/target/${artifact}-${ver}-sources.jar"
             fi
             test -f "${sources}"
-            (
-              cd "${RUNNER_TEMP}"
-              mvn -B -ntp org.apache.maven.plugins:maven-install-plugin:3.1.2:install-file \
-                -Dfile="${HOME}/.m2/repository/${GROUP_ID//.//}/${artifact}/${ver}/${artifact}-${ver}.jar" \
-                -DpomFile="${stage}/${artifact}-${ver}.pom" \
-                -Dpackaging=bundle \
-                -Dsources="${sources}" \
-                -Djavadoc="${stage}/${artifact}-${ver}-javadoc.jar"
-            )
+            # The main jar is already installed. Add only the sources jar.
+            local dest="${HOME}/.m2/repository/${GROUP_ID//.//}/${artifact}/${ver}"
+            test -f "${dest}/${artifact}-${ver}.jar"
+            cp "${sources}" "${dest}/${artifact}-${ver}-sources.jar"
           }
           attach_sources api jakarta.json-api
           attach_sources jaxrs jsonp-jaxrs
