@@ -294,7 +294,8 @@ jobs:
           echo "Deployment ${deployment}"
 
           for _ in $(seq 1 120); do
-            status=$(curl -sS --fail-with-body \
+            # The Publisher API status endpoint accepts POST, not GET.
+            status=$(curl -sS --fail-with-body --request POST \
               --header "Authorization: Bearer ${token}" \
               "https://central.sonatype.com/api/v1/publisher/status?id=${deployment}")
             echo "${status}"
