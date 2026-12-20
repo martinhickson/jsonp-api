@@ -33,7 +33,7 @@
     <version>1.1.6</version>
     <name>Jakarta JSON Processing Media for Jakarta RESTful Web Services</name>
     <description>Jakarta RESTful Web Services MessageBodyReader and MessageBodyWriter to support JsonValue API of Jakarta JSON Processing</description>
-    <url>https://github.com/eclipse-ee4j/jsonp</url>
+    <url>https://github.com/martinhickson/jsonp-api</url>
     <build>
         <plugins>
             <plugin>

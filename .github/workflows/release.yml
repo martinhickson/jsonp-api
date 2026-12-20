@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       release_version:
-        description: 'Release version (e.g., 1.1.6.4-bravura-4)'
+        description: 'Release version (e.g., 1.1.6.4-bravura-5)'
         required: true
-        default: '1.1.6.4-bravura-4'
+        default: '1.1.6.4-bravura-5'
         type: string
       source_branch:
         description: 'Branch to release from'

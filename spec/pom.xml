@@ -44,15 +44,15 @@
     </properties>
 
     <scm>
-        <connection>scm:git:git@github.com:eclipse-ee4j/jsonp.git</connection>
-        <developerConnection>scm:git:git@github.com:eclipse-ee4j/jsonp.git</developerConnection>
-        <url>https://github.com/eclipse-ee4j/jsonp</url>
+        <connection>scm:git:https://github.com/martinhickson/jsonp-api.git</connection>
+        <developerConnection>scm:git:ssh://git@github.com/martinhickson/jsonp-api.git</developerConnection>
+        <url>https://github.com/martinhickson/jsonp-api</url>
         <tag>HEAD</tag>
     </scm>
 
     <distributionManagement>
         <site>
-            <url>scm:git:git@github.com:eclipse-ee4j/jsonp.git</url>
+            <url>https://github.com/martinhickson/jsonp-api</url>
         </site>
     </distributionManagement>
 
