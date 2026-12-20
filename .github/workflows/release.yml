@@ -97,55 +97,12 @@ jobs:
             exit 0
           fi
           # Forks publish under the owner's groupId so they do not replace
-          # org.glassfish or jakarta.json on GitHub Packages. The unpack of
-          # jakarta.json:jakarta.json-api:1.1.6 sources stays on the upstream coordinate.
+          # org.glassfish or jakarta.json on GitHub Packages. Every module is
+          # rewritten, including demos, tests, and bundles, so Maven can read
+          # the reactor. The unpack of jakarta.json:jakarta.json-api:1.1.6
+          # sources stays on the upstream coordinate.
           export FORK_GROUP_ID=io.github.martinhickson
-          rewrite_fork_group() {
-            local file="$1"
-            local tmp
-            tmp=$(mktemp)
-            mapfile -t lines < "$file"
-            local i line next window j art
-            for ((i = 0; i < ${#lines[@]}; i++)); do
-              line="${lines[$i]}"
-              next=""
-              if (( i + 1 < ${#lines[@]} )); then
-                next="${lines[$((i + 1))]}"
-              fi
-              if [[ "$line" == *"<groupId>org.glassfish</groupId>"* ]]; then
-                art="${next#*<artifactId>}"
-                art="${art%%</artifactId>*}"
-                case "$art" in
-                  json|jakarta.json|jsonp-jaxrs)
-                    line="${line//<groupId>org.glassfish<\/groupId>/<groupId>${FORK_GROUP_ID}<\/groupId>}"
-                    ;;
-                esac
-              fi
-              if [[ "$line" == *"<groupId>jakarta.json</groupId>"* && "$next" == *"<artifactId>jakarta.json-api</artifactId>"* ]]; then
-                window=""
-                for ((j = i + 1; j < i + 6 && j < ${#lines[@]}; j++)); do
-                  window+="${lines[$j]}"
-                done
-                if [[ "$window" != *"<classifier>sources</classifier>"* ]]; then
-                  line="${line//<groupId>jakarta.json<\/groupId>/<groupId>${FORK_GROUP_ID}<\/groupId>}"
-                fi
-              fi
-              printf '%s\n' "$line"
-            done > "$tmp"
-            mv "$tmp" "$file"
-          }
-          rewrite_fork_group pom.xml
-          rewrite_fork_group api/pom.xml
-          rewrite_fork_group impl/pom.xml
-          rewrite_fork_group jaxrs/pom.xml
-          if grep -q "<groupId>org.glassfish</groupId>" api/pom.xml impl/pom.xml jaxrs/pom.xml; then
-            echo "::error::A release module still uses the upstream groupId"
-            exit 1
-          fi
-          if ! grep -q "<groupId>jakarta.json</groupId>" impl/pom.xml; then
-            echo "::error::The upstream API sources pin was rewritten"
-            exit 1
-          fi
+          bash .github/scripts/rewrite-fork-groups.sh "${FORK_GROUP_ID}" .
           echo "PUBLISHED_GROUP_ID=${FORK_GROUP_ID}" >> "${GITHUB_ENV}"
 
       - name: Build the release modules

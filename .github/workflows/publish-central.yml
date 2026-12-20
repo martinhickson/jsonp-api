@@ -34,6 +34,17 @@ jobs:
           ref: ${{ env.TAG_NAME }}
           fetch-depth: 1
 
+      - name: Check out the rewrite script
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          path: .ci-scripts
+          sparse-checkout: .github/scripts
+
+      - name: Rewrite every module onto the fork groupId
+        run: |
+          bash .ci-scripts/.github/scripts/rewrite-fork-groups.sh "${GROUP_ID}" .
+
       - name: Set up JDK 11
         uses: actions/setup-java@v6
         with:
