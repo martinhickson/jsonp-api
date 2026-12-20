@@ -124,6 +124,9 @@ jobs:
           stage="${RUNNER_TEMP}/packages"
           ver="${RELEASE_VERSION}"
           before=$(sha256sum "${stage}/jakarta.json-${ver}.jar" | awk '{print $1}')
+          # install-file does not need the project. Running it here stops Maven
+          # from reading the reactor POM and fetching its parent from Central.
+          cd "${RUNNER_TEMP}"
 
           install_pom() {
             mvn -B -ntp org.apache.maven.plugins:maven-install-plugin:3.1.2:install-file \
@@ -165,6 +168,20 @@ jobs:
           ver="${RELEASE_VERSION}"
           # jar-no-fork packages sources only. It does not compile classes.
           if [ ! -f "${stage}/jakarta.json-api-${ver}-sources.jar" ] || [ ! -f "${stage}/jsonp-jaxrs-${ver}-sources.jar" ]; then
+            parent_dir="${HOME}/.m2/repository/org/eclipse/ee4j/project/1.0.5"
+            mkdir -p "${parent_dir}"
+            if [ ! -f "${parent_dir}/project-1.0.5.pom" ]; then
+              for attempt in 1 2 3 4 5; do
+                if curl -fsSL --retry 3 --retry-delay 5 \
+                  -o "${parent_dir}/project-1.0.5.pom" \
+                  "https://repo1.maven.org/maven2/org/eclipse/ee4j/project/1.0.5/project-1.0.5.pom"; then
+                  break
+                fi
+                echo "Parent POM download failed on attempt ${attempt}"
+                sleep $((attempt * 10))
+              done
+            fi
+            test -f "${parent_dir}/project-1.0.5.pom"
             mvn -B -ntp -Prelease,!jdk9-all -DskipTests \
               org.apache.maven.plugins:maven-source-plugin:3.3.1:jar-no-fork
           fi
@@ -173,15 +190,18 @@ jobs:
             local artifact="$2"
             local sources="${stage}/${artifact}-${ver}-sources.jar"
             if [ ! -f "${sources}" ]; then
-              sources="${module}/target/${artifact}-${ver}-sources.jar"
+              sources="${GITHUB_WORKSPACE}/${module}/target/${artifact}-${ver}-sources.jar"
             fi
             test -f "${sources}"
-            mvn -B -ntp org.apache.maven.plugins:maven-install-plugin:3.1.2:install-file \
-              -Dfile="${HOME}/.m2/repository/${GROUP_ID//.//}/${artifact}/${ver}/${artifact}-${ver}.jar" \
-              -DpomFile="${stage}/${artifact}-${ver}.pom" \
-              -Dpackaging=bundle \
-              -Dsources="${sources}" \
-              -Djavadoc="${stage}/${artifact}-${ver}-javadoc.jar"
+            (
+              cd "${RUNNER_TEMP}"
+              mvn -B -ntp org.apache.maven.plugins:maven-install-plugin:3.1.2:install-file \
+                -Dfile="${HOME}/.m2/repository/${GROUP_ID//.//}/${artifact}/${ver}/${artifact}-${ver}.jar" \
+                -DpomFile="${stage}/${artifact}-${ver}.pom" \
+                -Dpackaging=bundle \
+                -Dsources="${sources}" \
+                -Djavadoc="${stage}/${artifact}-${ver}-javadoc.jar"
+            )
           }
           attach_sources api jakarta.json-api
           attach_sources jaxrs jsonp-jaxrs
