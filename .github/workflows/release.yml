@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       release_version:
-        description: 'Release version (e.g., 1.1.6.4-bravura-5)'
+        description: 'Release version (e.g., 1.1.6.7-bravura-7)'
         required: true
-        default: '1.1.6.4-bravura-5'
+        default: '1.1.6.7-bravura-7'
         type: string
       source_branch:
         description: 'Branch to release from'
@@ -15,6 +15,11 @@ on:
         type: string
       deploy_to_github_packages:
         description: 'Publish to GitHub Packages'
+        required: false
+        default: false
+        type: boolean
+      deploy_to_maven_central:
+        description: 'Publish to Maven Central'
         required: false
         default: true
         type: boolean
@@ -50,6 +55,26 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
+
+      - name: Check the release version
+        run: |
+          set -euo pipefail
+          if [ "${DEPLOY_TO_GITHUB_PACKAGES}" != "true" ] && [ "${DEPLOY_TO_MAVEN_CENTRAL}" != "true" ]; then
+            echo "::error::Choose GitHub Packages, Maven Central, or both"
+            exit 1
+          fi
+          if [[ "${RELEASE_VERSION}" =~ ^1\.1\.6\.([0-9]+)-bravura-([0-9]+)$ ]]; then
+            if [ "${BASH_REMATCH[1]}" != "${BASH_REMATCH[2]}" ]; then
+              echo "::error::Release version ${RELEASE_VERSION} must repeat the same number, for example 1.1.6.7-bravura-7"
+              exit 1
+            fi
+          else
+            echo "::error::Release version ${RELEASE_VERSION} must look like 1.1.6.7-bravura-7"
+            exit 1
+          fi
+        env:
+          DEPLOY_TO_GITHUB_PACKAGES: ${{ inputs.deploy_to_github_packages }}
+          DEPLOY_TO_MAVEN_CENTRAL: ${{ inputs.deploy_to_maven_central }}
 
       - name: Create release branch
         run: |
@@ -109,7 +134,13 @@ jobs:
         run: |
           # JDK 11 also activates jdk9-all. Turn that off so the release stays api, impl, and jaxrs.
           # doclint=none: JDK 11 Javadoc rejects the upstream overview heading. The classes are unaffected.
-          mvn -B -ntp "-Prelease,!jdk9-all" package -DskipTests -Ddoclint=none
+          # install runs verify, which attaches the sources jars Maven Central requires.
+          if [ "${{ inputs.deploy_to_maven_central }}" = "true" ]; then
+            mvn -B -ntp -N "-Prelease,!jdk9-all" install -DskipTests -Ddoclint=none
+            mvn -B -ntp "-Prelease,!jdk9-all" install -DskipTests -Ddoclint=none
+          else
+            mvn -B -ntp "-Prelease,!jdk9-all" package -DskipTests -Ddoclint=none
+          fi
           test -f "impl/target/jakarta.json-${RELEASE_VERSION}.jar"
           mkdir -p build
           cp "impl/target/jakarta.json-${RELEASE_VERSION}.jar" "build/jakarta.json-${RELEASE_VERSION}.jar"
@@ -197,13 +228,116 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
+      - name: Validate Maven Central configuration
+        if: inputs.deploy_to_maven_central
+        env:
+          MAVEN_CENTRAL_USERNAME: ${{ secrets.MAVEN_CENTRAL_USERNAME }}
+          MAVEN_CENTRAL_PASSWORD: ${{ secrets.MAVEN_CENTRAL_PASSWORD }}
+          MAVEN_CENTRAL_GPG_PRIVATE_KEY: ${{ secrets.MAVEN_CENTRAL_GPG_PRIVATE_KEY }}
+        run: |
+          if [ -z "${MAVEN_CENTRAL_USERNAME}" ] || [ -z "${MAVEN_CENTRAL_PASSWORD}" ] || [ -z "${MAVEN_CENTRAL_GPG_PRIVATE_KEY}" ]; then
+            echo "::error::Maven Central publishing is not configured. Set MAVEN_CENTRAL_USERNAME, MAVEN_CENTRAL_PASSWORD, MAVEN_CENTRAL_GPG_PRIVATE_KEY, and MAVEN_CENTRAL_GPG_PASSPHRASE."
+            exit 1
+          fi
+
+      - name: Publish to Maven Central
+        if: inputs.deploy_to_maven_central
+        env:
+          MAVEN_CENTRAL_USERNAME: ${{ secrets.MAVEN_CENTRAL_USERNAME }}
+          MAVEN_CENTRAL_PASSWORD: ${{ secrets.MAVEN_CENTRAL_PASSWORD }}
+          MAVEN_CENTRAL_GPG_PRIVATE_KEY: ${{ secrets.MAVEN_CENTRAL_GPG_PRIVATE_KEY }}
+          MAVEN_CENTRAL_GPG_PASSPHRASE: ${{ secrets.MAVEN_CENTRAL_GPG_PASSPHRASE }}
+        run: |
+          set -euo pipefail
+          echo "${MAVEN_CENTRAL_GPG_PRIVATE_KEY}" | gpg --batch --import --pinentry-mode loopback
+
+          ver="${RELEASE_VERSION}"
+          group="${PUBLISHED_GROUP_ID}"
+          repo="${HOME}/.m2/repository/${group//.//}"
+          bundle="${RUNNER_TEMP}/central-bundle"
+          rm -rf "${bundle}"
+          mkdir -p "${bundle}"
+
+          copy_signed() {
+            local artifact="$1"
+            local src="${repo}/${artifact}/${ver}"
+            local dest="${bundle}/${group//.//}/${artifact}/${ver}"
+            mkdir -p "${dest}"
+            local file
+            for file in "${src}/${artifact}-${ver}.pom" \
+                        "${src}/${artifact}-${ver}.jar" \
+                        "${src}/${artifact}-${ver}-sources.jar" \
+                        "${src}/${artifact}-${ver}-javadoc.jar"; do
+              test -f "${file}"
+              cp "${file}" "${dest}/"
+              local base
+              base=$(basename "${file}")
+              gpg --batch --yes --pinentry-mode loopback --passphrase "${MAVEN_CENTRAL_GPG_PASSPHRASE}" \
+                --detach-sign --armor --output "${dest}/${base}.asc" "${dest}/${base}"
+              md5sum "${dest}/${base}" | awk '{print $1}' > "${dest}/${base}.md5"
+              sha1sum "${dest}/${base}" | awk '{print $1}' > "${dest}/${base}.sha1"
+              sha256sum "${dest}/${base}" | awk '{print $1}' > "${dest}/${base}.sha256"
+              sha512sum "${dest}/${base}" | awk '{print $1}' > "${dest}/${base}.sha512"
+            done
+          }
+
+          parent_src="${repo}/json/${ver}/json-${ver}.pom"
+          parent_dest="${bundle}/${group//.//}/json/${ver}"
+          mkdir -p "${parent_dest}"
+          test -f "${parent_src}"
+          cp "${parent_src}" "${parent_dest}/"
+          gpg --batch --yes --pinentry-mode loopback --passphrase "${MAVEN_CENTRAL_GPG_PASSPHRASE}" \
+            --detach-sign --armor --output "${parent_dest}/json-${ver}.pom.asc" "${parent_dest}/json-${ver}.pom"
+          md5sum "${parent_dest}/json-${ver}.pom" | awk '{print $1}' > "${parent_dest}/json-${ver}.pom.md5"
+          sha1sum "${parent_dest}/json-${ver}.pom" | awk '{print $1}' > "${parent_dest}/json-${ver}.pom.sha1"
+
+          copy_signed jakarta.json-api
+          copy_signed jakarta.json
+          copy_signed jsonp-jaxrs
+
+          published="${bundle}/${group//.//}/jakarta.json/${ver}/jakarta.json-${ver}.jar"
+          expected=$(awk '{print $1}' "build/jakarta.json-${ver}.jar.sha256")
+          actual=$(sha256sum "${published}" | awk '{print $1}')
+          if [ "${expected}" != "${actual}" ]; then
+            echo "::error::Central bundle jar checksum ${actual} does not match the release jar ${expected}"
+            exit 1
+          fi
+
+          (cd "${bundle}" && zip -r "${RUNNER_TEMP}/central-bundle.zip" .)
+          token=$(printf '%s:%s' "${MAVEN_CENTRAL_USERNAME}" "${MAVEN_CENTRAL_PASSWORD}" | base64 -w0)
+          deployment=$(curl -sS --fail-with-body \
+            --header "Authorization: Bearer ${token}" \
+            --form "bundle=@${RUNNER_TEMP}/central-bundle.zip" \
+            "https://central.sonatype.com/api/v1/publisher/upload?publishingType=AUTOMATIC")
+          echo "Deployment ${deployment}"
+
+          for _ in $(seq 1 120); do
+            status=$(curl -sS --fail-with-body --request POST \
+              --header "Authorization: Bearer ${token}" \
+              "https://central.sonatype.com/api/v1/publisher/status?id=${deployment}")
+            echo "${status}"
+            state=$(printf '%s' "${status}" | sed -n 's/.*"deploymentState"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p')
+            case "${state}" in
+              PUBLISHED) exit 0 ;;
+              FAILED) echo "::error::Maven Central rejected the deployment"; exit 1 ;;
+            esac
+            sleep 30
+          done
+          echo "::error::Timed out waiting for Maven Central deployment ${deployment}"
+          exit 1
+
       - name: Prepare GitHub release notes
         run: |
           {
             echo "RELEASE_BODY<<EOF"
             echo "Release ${RELEASE_VERSION} of the JSON-P 1.1 implementation."
             echo ""
-            echo "Published to GitHub Packages. This workflow does not publish to Maven Central."
+            if [ "${{ inputs.deploy_to_maven_central }}" = "true" ]; then
+              echo "Published to Maven Central."
+            fi
+            if [ "${{ inputs.deploy_to_github_packages }}" = "true" ]; then
+              echo "Published to GitHub Packages."
+            fi
             echo ""
             echo "Coordinates:"
             echo '```xml'
@@ -214,7 +348,12 @@ jobs:
             echo "</dependency>"
             echo '```'
             echo ""
-            echo "Repository: https://maven.pkg.github.com/${{ github.repository }}"
+            if [ "${{ inputs.deploy_to_maven_central }}" = "true" ]; then
+              echo "Maven Central: https://central.sonatype.com/artifact/${PUBLISHED_GROUP_ID}/jakarta.json/${RELEASE_VERSION}"
+            fi
+            if [ "${{ inputs.deploy_to_github_packages }}" = "true" ]; then
+              echo "GitHub Packages: https://maven.pkg.github.com/${{ github.repository }}"
+            fi
             echo "- Release branch: ${BRANCH_NAME}"
             echo "- Tag: ${TAG_NAME}"
             echo "EOF"
